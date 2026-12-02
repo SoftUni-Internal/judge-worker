@@ -156,9 +156,13 @@
                     throw new FileNotFoundException($"{fileName} not found in submission!");
                 }
 
-                entryToExtract.Extract(destinationDirectory);
+                var extractedFilePath = GetSafeExtractionPath(destinationDirectory, entryToExtract.FileName);
 
-                var extractedFilePath = $"{destinationDirectory}{Path.DirectorySeparatorChar}{entryToExtract.FileName.Replace("/",  Path.DirectorySeparatorChar.ToString())}";
+                Directory.CreateDirectory(Path.GetDirectoryName(extractedFilePath));
+                using (var output = File.Create(extractedFilePath))
+                {
+                    entryToExtract.Extract(output);
+                }
 
                 return extractedFilePath;
             }
@@ -191,6 +195,38 @@
             }
 
             return files;
+        }
+
+        private static string GetSafeExtractionPath(string destinationDirectory, string entryName)
+        {
+            var destinationRoot = Path.GetFullPath(destinationDirectory);
+            if (!destinationRoot.EndsWith(Path.DirectorySeparatorChar.ToString()))
+            {
+                destinationRoot += Path.DirectorySeparatorChar;
+            }
+
+            var relativePath = entryName.Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar);
+
+            string fullPath;
+            try
+            {
+                // An absolute entry name ("/etc/x", "C:\x") makes Path.Combine return it unchanged,
+                // so it fails the prefix check below too.
+                fullPath = Path.GetFullPath(Path.Combine(destinationRoot, relativePath));
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+            {
+                // .NET Framework throws on names like "a:b", "*" or over-long paths.
+                throw new InvalidOperationException($"The file \"{entryName}\" in the submission has an invalid path.", ex);
+            }
+
+            var comparison = OSPlatformHelpers.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!fullPath.StartsWith(destinationRoot, comparison))
+            {
+                throw new InvalidOperationException($"The file \"{entryName}\" in the submission has an invalid path.");
+            }
+
+            return fullPath;
         }
     }
 }
